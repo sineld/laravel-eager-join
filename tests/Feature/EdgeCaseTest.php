@@ -2,12 +2,18 @@
 
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Database\Query\Expression;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
+use Sineld\EagerJoin\Support\SchemaCache;
+use Sineld\EagerJoin\Tests\Fixtures\Edge\ActiveClassroom;
 use Sineld\EagerJoin\Tests\Fixtures\Edge\ArchivedStudent;
+use Sineld\EagerJoin\Tests\Fixtures\Edge\AuditEntry;
 use Sineld\EagerJoin\Tests\Fixtures\Edge\EdgeAnnouncement;
 use Sineld\EagerJoin\Tests\Fixtures\Edge\EdgeExam;
 use Sineld\EagerJoin\Tests\Fixtures\Edge\EdgeStudent;
+use Sineld\EagerJoin\Tests\Fixtures\Edge\KeylessAuditEntry;
 use Sineld\EagerJoin\Tests\Fixtures\School\Models\Announcement;
 use Sineld\EagerJoin\Tests\Fixtures\School\Models\Classroom;
 use Sineld\EagerJoin\Tests\Fixtures\School\Models\Exam;
@@ -279,4 +285,50 @@ it('numbers the rows of a limited parent query only when its order needs them', 
 })->with([
     'own columns' => [fn () => Student::query()->with('exams')->orderByDesc('students.name')->limit(5), false],
     'an expression' => [fn () => Student::query()->with('exams')->orderBy(new Expression('length(name)'))->limit(5), true],
+]);
+
+it('does not inner join withWhereHas when an or condition can match parents without a related row', function (Closure $query) {
+    expect(sameAsStock($query))->toHaveCount(1)
+        ->and($query()->explainJoins()['joins'])->toBe(['students' => 'left']);
+})->with([
+    'orWhere' => [fn () => Classroom::withWhereHas('students', fn ($query) => $query->where('name', 'like', '%5%'))->orWhere('capacity', '>', 0)],
+    'orWhere on a model with a global scope' => [fn () => ActiveClassroom::withWhereHas('students', fn ($query) => $query->where('name', 'like', '%5%'))->orWhere('capacity', '>', 0)],
+    'has count with orWhere' => [fn () => ActiveClassroom::withWhereHas('students', fn ($query) => $query->where('name', 'like', '%5%'), '>=', 2)->orWhere('capacity', '>', 0)],
+]);
+
+it('keeps the inner join of withWhereHas next to a group of or conditions', function (Closure $query) {
+    expect(sameAsStock($query))->toHaveCount(1)
+        ->and($query()->explainJoins()['joins'])->toBe(['students' => 'inner']);
+})->with([
+    'orWhere in a group' => [fn () => Classroom::withWhereHas('students', fn ($query) => $query->where('name', 'like', '%5%'))->where(fn ($query) => $query->where('capacity', '>', 0)->orWhere('name', 'x'))],
+    'orWhere in a group on a model with a global scope' => [fn () => ActiveClassroom::withWhereHas('students', fn ($query) => $query->where('name', 'like', '%5%'))->where(fn ($query) => $query->where('capacity', '>', 0)->orWhere('name', 'x'))],
+]);
+
+it('does not inner join withWhereHas when a later with() changes its eager load', function () {
+    $query = fn () => Classroom::withWhereHas('students')->with(['students' => fn ($query) => $query->where('name', 'no such student')]);
+
+    expect(sameAsStock($query))->toHaveCount(1)
+        ->and($query()->get())->not->toBeEmpty()
+        ->and($query()->explainJoins()['joins'])->toBe(['students' => 'left']);
+});
+
+it('joins the eager loads of models whose table has no key column', function (string $model) {
+    Schema::create('audit_entries', function (Blueprint $table) {
+        $table->foreignId('student_id')->constrained();
+        $table->string('message');
+    });
+
+    try {
+        DB::table('audit_entries')->insert([['student_id' => 1, 'message' => 'a'], ['student_id' => 2, 'message' => 'b']]);
+
+        expect(sameAsStock(fn () => $model::with('student')))->toHaveCount(1)
+            ->and($model::with('student')->get())->toHaveCount(2)
+            ->and($model::with('student')->explainJoins()['joins'])->toBe(['student' => 'inner']);
+    } finally {
+        Schema::drop('audit_entries');
+        SchemaCache::forgetLocal();
+    }
+})->with([
+    'default primary key' => [AuditEntry::class],
+    'no primary key' => [KeylessAuditEntry::class],
 ]);

@@ -14,6 +14,9 @@ final class SchemaCache
     /** @var array<string, array{columns: array<string, bool>, types: array<string, string>, foreign_keys: array<int, array<int, mixed>>}> */
     private static array $tables = [];
 
+    /** The configured store's version this process read its schema at, null before the first read. */
+    private static ?int $version = null;
+
     /**
      * @return array<int, string>
      */
@@ -52,7 +55,8 @@ final class SchemaCache
      */
     public static function table(Connection $connection, string $table): array
     {
-        $key = $connection->getName().'.'.$table;
+        // The database name is part of the key: a connection may be pointed at another database (multi-tenancy).
+        $key = $connection->getName().'.'.$connection->getDatabaseName().'.'.$table;
 
         return self::$tables[$key] ??= self::remember($key, function () use ($connection, $table) {
             $schema = $connection->getSchemaBuilder();
@@ -70,11 +74,36 @@ final class SchemaCache
 
     public static function flush(): void
     {
-        self::$tables = [];
+        self::forgetLocal();
 
         if ($store = config('eager-join.schema_cache.store')) {
             Cache::store($store)->increment('eager-join:version');
         }
+    }
+
+    /**
+     * Forget what this process read when another process (a deploy running migrate) has flushed the configured
+     * cache store since, so a long running queue worker or Octane worker sees the new schema without a restart.
+     * One cache read; nothing without a configured store, where only a restart refreshes the schema.
+     */
+    public static function refreshIfStale(): void
+    {
+        if (self::$version === null || ! $store = config('eager-join.schema_cache.store')) {
+            return;
+        }
+
+        if ((int) Cache::store($store)->get('eager-join:version', 0) !== self::$version) {
+            self::forgetLocal();
+        }
+    }
+
+    /**
+     * Forget what this process read. The configured cache store, if any, is kept.
+     */
+    public static function forgetLocal(): void
+    {
+        self::$tables = [];
+        self::$version = null;
     }
 
     private static function remember(string $key, Closure $callback): array
@@ -84,9 +113,10 @@ final class SchemaCache
         }
 
         $cache = Cache::store($store);
+        self::$version ??= (int) $cache->get('eager-join:version', 0);
 
         return $cache->remember(
-            'eager-join:'.$cache->get('eager-join:version', 0).':'.$key,
+            'eager-join:'.self::$version.':'.$key,
             (int) config('eager-join.schema_cache.ttl', 86400),
             $callback,
         );

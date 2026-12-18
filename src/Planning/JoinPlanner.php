@@ -67,7 +67,9 @@ final class JoinPlanner
         }
 
         $keyName = $this->builder->getModel()->getKeyName();
-        $hasKey = $this->baseHas($keyName);
+        // A model may have no key ($primaryKey = null), or a key its table lacks (a table without an id column).
+        $hasKey = $keyName !== null && $this->baseHas($keyName) && $this->tableHas($base, $keyName);
+        $keyName ??= '';
 
         if ($base->distinct && ($base->joins || ! $hasKey)) {
             // The row number of a wrapped query would make every row distinct.
@@ -357,7 +359,8 @@ final class JoinPlanner
         $this->columns($node, $query, $captured->columns);
 
         $node->keyIndex = $node->index($key) ?? throw new CannotJoin("its query does not select [{$key}]");
-        $node->keyNameIndex = $node->index($node->eloquent->getModel()->getKeyName());
+        $relatedKey = $node->eloquent->getModel()->getKeyName();
+        $node->keyNameIndex = $relatedKey === null ? null : $node->index($relatedKey);
     }
 
     /**
@@ -592,6 +595,24 @@ final class JoinPlanner
         if ($query->getConnection()->getName() !== $this->builder->getConnection()->getName()) {
             throw new CannotJoin('it uses another database connection');
         }
+    }
+
+    /**
+     * Whether the parent table has the column, when the parent query only reaches it through "*".
+     */
+    private function tableHas(Builder $base, string $column): bool
+    {
+        $selected = array_filter($this->baseColumns, fn ($selected) => is_string($selected)
+            && ! in_array($selected, ['*', "{$this->fromReference}.*"], true)
+            && ($selected === $column || $selected === "{$this->fromReference}.{$column}" || preg_match('/\s+as\s+'.preg_quote($column, '/').'$/i', $selected)));
+
+        if ($selected !== []) {
+            return true;
+        }
+
+        $listing = SchemaCache::columns($base->getConnection(), Str::before($base->from, ' '));
+
+        return $listing === [] || in_array($column, $listing, true);
     }
 
     private function baseHas(string $attribute): bool

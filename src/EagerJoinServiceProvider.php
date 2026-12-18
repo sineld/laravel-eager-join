@@ -30,6 +30,8 @@ class EagerJoinServiceProvider extends ServiceProvider
         $this->commands([CacheCommand::class, DoctorCommand::class, ExplainCommand::class]);
 
         Event::listen(MigrationsEnded::class, fn () => SchemaCache::flush());
+        // With a cache store, long running processes pick up a flush made by another process (one cache read).
+        Event::listen(['Illuminate\\Queue\\Events\\JobProcessing', 'Laravel\\Octane\\Events\\RequestReceived'], fn () => SchemaCache::refreshIfStale());
         Event::listen(StatementPrepared::class, fn (StatementPrepared $event) => Hydrator::statementPrepared($event));
 
         if (config('eager-join.enabled') && config('eager-join.mode') === 'global') {

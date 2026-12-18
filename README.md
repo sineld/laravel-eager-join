@@ -86,6 +86,11 @@ The join is chosen per relation so that the result never changes:
 | `LEFT JOIN` | the default: a parent may have no related row, and still has to come back |
 | `INNER JOIN` | a belongs-to whose foreign key is `NOT NULL` with a foreign key constraint and no extra conditions, so every row has its parent; `withWhereHas()`, which only returns parents with a match; or when you ask with `joinEager(['relation' => 'inner'])` |
 
+The inferred `INNER JOIN` trusts the foreign key constraint. Rows written while constraints were not enforced
+(`FOREIGN_KEY_CHECKS=0` during an import, SQLite without `foreign_key_constraints`, tables whose engine does not
+enforce them) can point to a missing parent: stock Eloquent returns such a row with a `null` relation, while the
+inner join leaves the row out. Set `infer_inner_joins` to `false` if your data may contain such rows.
+
 A relation under a `LEFT JOIN` is always `LEFT JOIN`ed too. `RIGHT`, `FULL` and `CROSS` joins are never needed:
 eager loading starts from the parent rows and only adds to them. `php artisan eager-join:explain` shows the choice.
 

@@ -31,7 +31,8 @@ return [
     ],
 
     // Use an INNER JOIN for a belongs-to whose foreign key is NOT NULL with a foreign key constraint
-    // (every row has its parent). False keeps every inferred join a LEFT JOIN.
+    // (every row has its parent). False keeps every inferred join a LEFT JOIN. Turn it off if rows may have been
+    // written while foreign keys were not enforced: an orphaned row would be left out instead of getting a null relation.
     'infer_inner_joins' => true,
 
     'to_many' => [
