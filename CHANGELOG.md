@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.0.1 - 2026-12-18
+
+Thanks to @1YalcinSahin1 for finding and fixing these.
+
 
 - `withWhereHas()` no longer inner joins when the query has an `or` condition or a later `with()` changes the
   relation's eager load: parents without a matching related row were left out.
